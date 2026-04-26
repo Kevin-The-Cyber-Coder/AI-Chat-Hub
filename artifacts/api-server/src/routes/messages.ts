@@ -6,9 +6,37 @@ import { openai } from "@workspace/integrations-openai-ai-server";
 
 const router = Router();
 
+async function autoGenerateTitle(convId: number, userMessage: string, aiResponse: string): Promise<void> {
+  try {
+    const completion = await openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      max_completion_tokens: 20,
+      messages: [
+        {
+          role: "system",
+          content: "Generate a short, descriptive title (3-6 words) for this conversation. Return ONLY the title text, no quotes or punctuation.",
+        },
+        {
+          role: "user",
+          content: `User: ${userMessage.slice(0, 300)}\nAI: ${aiResponse.slice(0, 300)}`,
+        },
+      ],
+      stream: false,
+    });
+    const title = completion.choices[0]?.message?.content?.trim();
+    if (title) {
+      await db.update(conversations).set({ title }).where(eq(conversations.id, convId));
+    }
+  } catch {
+    // Non-critical, ignore title generation failures
+  }
+}
+
 router.get("/conversations/:id/messages", async (req, res) => {
   try {
     const convId = parseInt(req.params.id);
+    if (isNaN(convId)) return res.status(400).json({ error: "Invalid ID" });
+
     const [conv] = await db.select().from(conversations).where(eq(conversations.id, convId));
     if (!conv) return res.status(404).json({ error: "Not found" });
 
@@ -28,9 +56,11 @@ router.get("/conversations/:id/messages", async (req, res) => {
 router.post("/conversations/:id/messages", async (req, res) => {
   try {
     const convId = parseInt(req.params.id);
+    if (isNaN(convId)) return res.status(400).json({ error: "Invalid ID" });
+
     const parsed = CreateMessageBody.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: "Invalid input" });
+      return res.status(400).json({ error: "Invalid input", details: parsed.error.issues });
     }
 
     const [conv] = await db.select().from(conversations).where(eq(conversations.id, convId));
@@ -49,7 +79,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
       })
       .returning();
 
-    // Get conversation history for context
+    // Build history for context
     const history = await db
       .select()
       .from(messages)
@@ -57,40 +87,53 @@ router.post("/conversations/:id/messages", async (req, res) => {
       .orderBy(asc(messages.createdAt));
 
     const chatMessages: { role: "user" | "assistant" | "system"; content: string }[] = [];
+
+    // Get global settings system prompt or conversation-level override
     if (conv.systemPrompt) {
       chatMessages.push({ role: "system", content: conv.systemPrompt });
     }
+
     for (const msg of history) {
       if (msg.role === "user" || msg.role === "assistant") {
         chatMessages.push({ role: msg.role as "user" | "assistant", content: msg.content });
       }
     }
 
+    const isFirstMessage = conv.messageCount === 0;
+
     if (doStream) {
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no");
 
       let fullResponse = "";
       let tokensUsed = 0;
 
-      const streamResp = await openai.chat.completions.create({
-        model: conv.model || "gpt-5.4",
-        max_completion_tokens: 8192,
-        messages: chatMessages,
-        stream: true,
-        stream_options: { include_usage: true },
-      });
+      try {
+        const streamResp = await openai.chat.completions.create({
+          model: conv.model || "gpt-4o-mini",
+          max_completion_tokens: 8192,
+          messages: chatMessages,
+          stream: true,
+          stream_options: { include_usage: true },
+        });
 
-      for await (const chunk of streamResp) {
-        const c = chunk.choices[0]?.delta?.content;
-        if (c) {
-          fullResponse += c;
-          res.write(`data: ${JSON.stringify({ content: c })}\n\n`);
+        for await (const chunk of streamResp) {
+          const c = chunk.choices[0]?.delta?.content;
+          if (c) {
+            fullResponse += c;
+            res.write(`data: ${JSON.stringify({ content: c })}\n\n`);
+          }
+          if (chunk.usage) {
+            tokensUsed = chunk.usage.completion_tokens || chunk.usage.total_tokens || 0;
+          }
         }
-        if (chunk.usage) {
-          tokensUsed = chunk.usage.completion_tokens;
-        }
+      } catch (streamErr: any) {
+        req.log.error({ err: streamErr }, "Streaming error");
+        res.write(`data: ${JSON.stringify({ error: "AI model error: " + (streamErr?.message || "Unknown error") })}\n\n`);
+        res.end();
+        return;
       }
 
       // Save assistant message
@@ -99,7 +142,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
         .values({
           conversationId: convId,
           role: "assistant",
-          content: fullResponse,
+          content: fullResponse || "(no response)",
           model: conv.model,
           tokensUsed,
           attachments: [],
@@ -117,10 +160,15 @@ router.post("/conversations/:id/messages", async (req, res) => {
 
       res.write(`data: ${JSON.stringify({ done: true, userMessage: userMsg, assistantMessage: assistantMsg })}\n\n`);
       res.end();
+
+      // Auto-generate title after first exchange (async, non-blocking)
+      if (isFirstMessage && fullResponse) {
+        autoGenerateTitle(convId, content, fullResponse);
+      }
     } else {
       // Non-streaming
       const completion = await openai.chat.completions.create({
-        model: conv.model || "gpt-5.4",
+        model: conv.model || "gpt-4o-mini",
         max_completion_tokens: 8192,
         messages: chatMessages,
         stream: false,
@@ -149,6 +197,10 @@ router.post("/conversations/:id/messages", async (req, res) => {
         updatedAt: new Date(),
       }).where(eq(conversations.id, convId));
 
+      if (isFirstMessage && aiContent) {
+        autoGenerateTitle(convId, content, aiContent);
+      }
+
       res.json({ userMessage: userMsg, assistantMessage: assistantMsg });
     }
   } catch (err) {
@@ -160,6 +212,8 @@ router.post("/conversations/:id/messages", async (req, res) => {
 router.patch("/conversations/:id/messages/:messageId", async (req, res) => {
   try {
     const messageId = parseInt(req.params.messageId);
+    if (isNaN(messageId)) return res.status(400).json({ error: "Invalid ID" });
+
     const parsed = UpdateMessageBody.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid input" });
@@ -186,6 +240,8 @@ router.patch("/conversations/:id/messages/:messageId", async (req, res) => {
 router.post("/conversations/:id/regenerate", async (req, res) => {
   try {
     const convId = parseInt(req.params.id);
+    if (isNaN(convId)) return res.status(400).json({ error: "Invalid ID" });
+
     const [conv] = await db.select().from(conversations).where(eq(conversations.id, convId));
     if (!conv) return res.status(404).json({ error: "Not found" });
 
@@ -212,7 +268,7 @@ router.post("/conversations/:id/regenerate", async (req, res) => {
     }
 
     const completion = await openai.chat.completions.create({
-      model: conv.model || "gpt-5.4",
+      model: conv.model || "gpt-4o-mini",
       max_completion_tokens: 8192,
       messages: chatMessages,
       stream: false,
@@ -235,6 +291,7 @@ router.post("/conversations/:id/regenerate", async (req, res) => {
 
     await db.update(conversations).set({
       lastMessagePreview: aiContent.slice(0, 120),
+      totalTokens: conv.totalTokens + tokensUsed,
       updatedAt: new Date(),
     }).where(eq(conversations.id, convId));
 

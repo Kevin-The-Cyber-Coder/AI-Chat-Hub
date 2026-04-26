@@ -131,18 +131,8 @@ export default function Chat() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [allMessages, streamingContent]);
 
-  // Handle prompt from URL
-  useEffect(() => {
-    const search = window.location.search;
-    const urlParams = new URLSearchParams(search);
-    const prompt = urlParams.get("prompt");
-    if (prompt && id) {
-      // Remove from URL and submit
-      window.history.replaceState({}, "", window.location.pathname);
-      setInput(prompt);
-      setTimeout(() => handleSend(prompt), 100);
-    }
-  }, [id]);
+  // Ref to latest handleSend for use in effects
+  const handleSendRef = useRef<(text?: string) => void>(() => {});
 
   const handleSend = useCallback(async (messageText?: string) => {
     const content = (messageText ?? input).trim();
@@ -167,11 +157,17 @@ export default function Chat() {
         body: JSON.stringify({ content, stream: true }),
       });
 
+      if (!response.ok) {
+        const errJson = await response.json().catch(() => ({}));
+        throw new Error(errJson?.error || `HTTP ${response.status}`);
+      }
+
       if (!response.body) throw new Error("No response body");
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
       let fullContent = "";
+      let gotDone = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -183,29 +179,63 @@ export default function Chat() {
           if (line.startsWith("data: ")) {
             try {
               const data = JSON.parse(line.slice(6));
+              if (data.error) {
+                toast({ title: "AI Error", description: data.error, variant: "destructive" });
+              }
               if (data.content) {
                 fullContent += data.content;
                 setStreamingContent(fullContent);
               }
               if (data.done) {
+                gotDone = true;
                 setOptimisticMessages([]);
                 setStreamingContent("");
                 queryClient.invalidateQueries({ queryKey: getListMessagesQueryKey(id) });
                 queryClient.invalidateQueries({ queryKey: getListConversationsQueryKey() });
                 queryClient.invalidateQueries({ queryKey: getGetConversationQueryKey(id) });
+                // Re-fetch after a delay to get auto-generated title
+                setTimeout(() => {
+                  queryClient.invalidateQueries({ queryKey: getGetConversationQueryKey(id) });
+                  queryClient.invalidateQueries({ queryKey: getListConversationsQueryKey() });
+                }, 3000);
               }
             } catch {}
           }
         }
       }
-    } catch (err) {
-      toast({ title: "Failed to send message", variant: "destructive" });
+
+      if (!gotDone) {
+        // Stream ended without done event — still refresh
+        setOptimisticMessages([]);
+        setStreamingContent("");
+        queryClient.invalidateQueries({ queryKey: getListMessagesQueryKey(id) });
+        queryClient.invalidateQueries({ queryKey: getListConversationsQueryKey() });
+      }
+    } catch (err: any) {
+      toast({ title: "Failed to send message", description: err?.message, variant: "destructive" });
       setOptimisticMessages([]);
       setStreamingContent("");
     } finally {
       setIsStreaming(false);
     }
   }, [input, isStreaming, id, queryClient, toast]);
+
+  // Keep ref updated
+  useEffect(() => {
+    handleSendRef.current = handleSend;
+  }, [handleSend]);
+
+  // Handle prompt from URL
+  useEffect(() => {
+    const search = window.location.search;
+    const urlParams = new URLSearchParams(search);
+    const prompt = urlParams.get("prompt");
+    if (prompt && id) {
+      window.history.replaceState({}, "", window.location.pathname);
+      const timer = setTimeout(() => handleSendRef.current(prompt), 200);
+      return () => clearTimeout(timer);
+    }
+  }, [id]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -216,7 +246,7 @@ export default function Chat() {
 
   const handleFeedback = async (msgId: number, feedback: "positive" | "negative") => {
     try {
-      await updateMsg.mutateAsync({ id, messageId: String(msgId), body: { feedback } });
+      await updateMsg.mutateAsync({ id, messageId: String(msgId), data: { feedback } });
       queryClient.invalidateQueries({ queryKey: getListMessagesQueryKey(id) });
     } catch {}
   };
@@ -232,14 +262,14 @@ export default function Chat() {
 
   const handleModelChange = async (modelId: string) => {
     try {
-      await updateConv.mutateAsync({ id, body: { model: modelId } });
+      await updateConv.mutateAsync({ id, data: { model: modelId } });
       queryClient.invalidateQueries({ queryKey: getGetConversationQueryKey(id) });
     } catch {}
   };
 
   const handlePin = async () => {
     if (!conv) return;
-    await updateConv.mutateAsync({ id, body: { pinned: !conv.pinned } });
+    await updateConv.mutateAsync({ id, data: { pinned: !conv.pinned } });
     queryClient.invalidateQueries({ queryKey: getGetConversationQueryKey(id) });
     queryClient.invalidateQueries({ queryKey: getListConversationsQueryKey() });
   };

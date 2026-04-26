@@ -49,7 +49,7 @@ export default function Home() {
 
   const handlePrompt = async (prompt: string) => {
     try {
-      const conv = await createConv.mutateAsync({ body: { model: selectedModel, title: prompt.slice(0, 50) } });
+      const conv = await createConv.mutateAsync({ data: { model: selectedModel, title: prompt.slice(0, 50) } });
       queryClient.invalidateQueries({ queryKey: getListConversationsQueryKey() });
       setLocation(`/chat/${conv.id}?prompt=${encodeURIComponent(prompt)}`);
     } catch {
@@ -59,7 +59,7 @@ export default function Home() {
 
   const handleNewChat = async () => {
     try {
-      const conv = await createConv.mutateAsync({ body: { model: selectedModel } });
+      const conv = await createConv.mutateAsync({ data: { model: selectedModel } });
       queryClient.invalidateQueries({ queryKey: getListConversationsQueryKey() });
       setLocation(`/chat/${conv.id}`);
     } catch {

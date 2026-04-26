@@ -21,6 +21,8 @@ router.get("/conversations", async (req, res) => {
     if (search) conditions.push(ilike(conversations.title, `%${search}%`));
     if (folderId) conditions.push(eq(conversations.folderId, parseInt(folderId)));
     if (pinned === "true") conditions.push(eq(conversations.pinned, true));
+    // By default only return non-archived conversations unless explicitly requested
+    if (!req.query.includeArchived) conditions.push(eq(conversations.archived, false));
 
     const allConversations = await db
       .select()

@@ -64,7 +64,7 @@ export function ChatSidebar() {
   const conversations = convData?.conversations ?? [];
   const folders = foldersData?.folders ?? [];
   const pinned = conversations.filter((c) => c.pinned);
-  const unpinned = conversations.filter((c) => !c.pinned && !c.archived);
+  const unpinned = conversations.filter((c) => !c.pinned);
 
   const activeId = location.startsWith("/chat/") ? location.split("/")[2] : null;
 
@@ -92,7 +92,7 @@ export function ChatSidebar() {
   const handlePin = useCallback(async (id: string, pinned: boolean, e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      await updateConv.mutateAsync({ id, body: { pinned: !pinned } });
+      await updateConv.mutateAsync({ id, data: { pinned: !pinned } });
       queryClient.invalidateQueries({ queryKey: getListConversationsQueryKey() });
     } catch {
       toast({ title: "Failed to update", variant: "destructive" });

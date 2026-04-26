@@ -85,7 +85,7 @@ export default function Settings() {
   const onSubmit = async (values: SettingsValues) => {
     try {
       await updateSettings.mutateAsync({
-        body: {
+        data: {
           ...values,
           systemPrompt: values.systemPrompt || null,
         },
