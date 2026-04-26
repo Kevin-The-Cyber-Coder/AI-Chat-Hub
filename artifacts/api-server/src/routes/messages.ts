@@ -1,0 +1,248 @@
+import { Router } from "express";
+import { eq, asc } from "drizzle-orm";
+import { db, conversations, messages } from "@workspace/db";
+import { CreateMessageBody, UpdateMessageBody } from "@workspace/api-zod";
+import { openai } from "@workspace/integrations-openai-ai-server";
+
+const router = Router();
+
+router.get("/conversations/:id/messages", async (req, res) => {
+  try {
+    const convId = parseInt(req.params.id);
+    const [conv] = await db.select().from(conversations).where(eq(conversations.id, convId));
+    if (!conv) return res.status(404).json({ error: "Not found" });
+
+    const msgs = await db
+      .select()
+      .from(messages)
+      .where(eq(messages.conversationId, convId))
+      .orderBy(asc(messages.createdAt));
+
+    res.json({ messages: msgs });
+  } catch (err) {
+    req.log.error({ err }, "Failed to list messages");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.post("/conversations/:id/messages", async (req, res) => {
+  try {
+    const convId = parseInt(req.params.id);
+    const parsed = CreateMessageBody.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid input" });
+    }
+
+    const [conv] = await db.select().from(conversations).where(eq(conversations.id, convId));
+    if (!conv) return res.status(404).json({ error: "Not found" });
+
+    const { content, stream: doStream } = parsed.data;
+
+    // Save user message
+    const [userMsg] = await db
+      .insert(messages)
+      .values({
+        conversationId: convId,
+        role: "user",
+        content,
+        attachments: [],
+      })
+      .returning();
+
+    // Get conversation history for context
+    const history = await db
+      .select()
+      .from(messages)
+      .where(eq(messages.conversationId, convId))
+      .orderBy(asc(messages.createdAt));
+
+    const chatMessages: { role: "user" | "assistant" | "system"; content: string }[] = [];
+    if (conv.systemPrompt) {
+      chatMessages.push({ role: "system", content: conv.systemPrompt });
+    }
+    for (const msg of history) {
+      if (msg.role === "user" || msg.role === "assistant") {
+        chatMessages.push({ role: msg.role as "user" | "assistant", content: msg.content });
+      }
+    }
+
+    if (doStream) {
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+
+      let fullResponse = "";
+      let tokensUsed = 0;
+
+      const streamResp = await openai.chat.completions.create({
+        model: conv.model || "gpt-5.4",
+        max_completion_tokens: 8192,
+        messages: chatMessages,
+        stream: true,
+        stream_options: { include_usage: true },
+      });
+
+      for await (const chunk of streamResp) {
+        const c = chunk.choices[0]?.delta?.content;
+        if (c) {
+          fullResponse += c;
+          res.write(`data: ${JSON.stringify({ content: c })}\n\n`);
+        }
+        if (chunk.usage) {
+          tokensUsed = chunk.usage.completion_tokens;
+        }
+      }
+
+      // Save assistant message
+      const [assistantMsg] = await db
+        .insert(messages)
+        .values({
+          conversationId: convId,
+          role: "assistant",
+          content: fullResponse,
+          model: conv.model,
+          tokensUsed,
+          attachments: [],
+        })
+        .returning();
+
+      // Update conversation stats
+      await db.update(conversations).set({
+        messageCount: conv.messageCount + 2,
+        totalTokens: conv.totalTokens + tokensUsed,
+        lastMessageAt: new Date(),
+        lastMessagePreview: fullResponse.slice(0, 120),
+        updatedAt: new Date(),
+      }).where(eq(conversations.id, convId));
+
+      res.write(`data: ${JSON.stringify({ done: true, userMessage: userMsg, assistantMessage: assistantMsg })}\n\n`);
+      res.end();
+    } else {
+      // Non-streaming
+      const completion = await openai.chat.completions.create({
+        model: conv.model || "gpt-5.4",
+        max_completion_tokens: 8192,
+        messages: chatMessages,
+        stream: false,
+      });
+
+      const aiContent = completion.choices[0]?.message?.content || "";
+      const tokensUsed = completion.usage?.completion_tokens || 0;
+
+      const [assistantMsg] = await db
+        .insert(messages)
+        .values({
+          conversationId: convId,
+          role: "assistant",
+          content: aiContent,
+          model: conv.model,
+          tokensUsed,
+          attachments: [],
+        })
+        .returning();
+
+      await db.update(conversations).set({
+        messageCount: conv.messageCount + 2,
+        totalTokens: conv.totalTokens + tokensUsed,
+        lastMessageAt: new Date(),
+        lastMessagePreview: aiContent.slice(0, 120),
+        updatedAt: new Date(),
+      }).where(eq(conversations.id, convId));
+
+      res.json({ userMessage: userMsg, assistantMessage: assistantMsg });
+    }
+  } catch (err) {
+    req.log.error({ err }, "Failed to create message");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.patch("/conversations/:id/messages/:messageId", async (req, res) => {
+  try {
+    const messageId = parseInt(req.params.messageId);
+    const parsed = UpdateMessageBody.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid input" });
+    }
+
+    const updates: Record<string, unknown> = { updatedAt: new Date() };
+    if (parsed.data.content !== undefined) updates.content = parsed.data.content;
+    if (parsed.data.feedback !== undefined) updates.feedback = parsed.data.feedback;
+
+    const [updated] = await db
+      .update(messages)
+      .set(updates)
+      .where(eq(messages.id, messageId))
+      .returning();
+
+    if (!updated) return res.status(404).json({ error: "Not found" });
+    res.json(updated);
+  } catch (err) {
+    req.log.error({ err }, "Failed to update message");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.post("/conversations/:id/regenerate", async (req, res) => {
+  try {
+    const convId = parseInt(req.params.id);
+    const [conv] = await db.select().from(conversations).where(eq(conversations.id, convId));
+    if (!conv) return res.status(404).json({ error: "Not found" });
+
+    // Get history, delete last assistant message if exists
+    const history = await db
+      .select()
+      .from(messages)
+      .where(eq(messages.conversationId, convId))
+      .orderBy(asc(messages.createdAt));
+
+    if (history.length > 0 && history[history.length - 1].role === "assistant") {
+      await db.delete(messages).where(eq(messages.id, history[history.length - 1].id));
+      history.pop();
+    }
+
+    const chatMessages: { role: "user" | "assistant" | "system"; content: string }[] = [];
+    if (conv.systemPrompt) {
+      chatMessages.push({ role: "system", content: conv.systemPrompt });
+    }
+    for (const msg of history) {
+      if (msg.role === "user" || msg.role === "assistant") {
+        chatMessages.push({ role: msg.role as "user" | "assistant", content: msg.content });
+      }
+    }
+
+    const completion = await openai.chat.completions.create({
+      model: conv.model || "gpt-5.4",
+      max_completion_tokens: 8192,
+      messages: chatMessages,
+      stream: false,
+    });
+
+    const aiContent = completion.choices[0]?.message?.content || "";
+    const tokensUsed = completion.usage?.completion_tokens || 0;
+
+    const [assistantMsg] = await db
+      .insert(messages)
+      .values({
+        conversationId: convId,
+        role: "assistant",
+        content: aiContent,
+        model: conv.model,
+        tokensUsed,
+        attachments: [],
+      })
+      .returning();
+
+    await db.update(conversations).set({
+      lastMessagePreview: aiContent.slice(0, 120),
+      updatedAt: new Date(),
+    }).where(eq(conversations.id, convId));
+
+    res.json(assistantMsg);
+  } catch (err) {
+    req.log.error({ err }, "Failed to regenerate");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+export default router;

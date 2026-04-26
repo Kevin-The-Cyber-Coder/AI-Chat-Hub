@@ -1,22 +1,37 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: AI Chat API specification
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: conversations
+    description: Conversation management
+  - name: messages
+    description: Message operations
+  - name: models
+    description: AI model operations
+  - name: chat
+    description: Chat and streaming operations
+  - name: files
+    description: File upload operations
+  - name: settings
+    description: User settings and preferences
+  - name: folders
+    description: Folder organization
+  - name: stats
+    description: Usage statistics and summaries
+
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,6 +39,409 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  # ── Conversations ──────────────────────────────────────────────
+  /conversations:
+    get:
+      operationId: listConversations
+      tags: [conversations]
+      summary: List all conversations
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: folderId
+          in: query
+          schema:
+            type: string
+        - name: pinned
+          in: query
+          schema:
+            type: boolean
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: List of conversations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationListResponse"
+    post:
+      operationId: createConversation
+      tags: [conversations]
+      summary: Create a new conversation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateConversationBody"
+      responses:
+        "201":
+          description: Created conversation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Conversation"
+
+  /conversations/{id}:
+    get:
+      operationId: getConversation
+      tags: [conversations]
+      summary: Get a conversation by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Conversation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Conversation"
+        "404":
+          description: Not found
+    patch:
+      operationId: updateConversation
+      tags: [conversations]
+      summary: Update a conversation
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateConversationBody"
+      responses:
+        "200":
+          description: Updated conversation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Conversation"
+    delete:
+      operationId: deleteConversation
+      tags: [conversations]
+      summary: Delete a conversation
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted
+
+  /conversations/{id}/messages:
+    get:
+      operationId: listMessages
+      tags: [messages]
+      summary: List messages in a conversation
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Messages
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageListResponse"
+    post:
+      operationId: createMessage
+      tags: [messages]
+      summary: Add a message and get AI response (streaming SSE)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMessageBody"
+      responses:
+        "200":
+          description: Message created (or SSE stream started)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessagePair"
+
+  /conversations/{id}/messages/{messageId}:
+    patch:
+      operationId: updateMessage
+      tags: [messages]
+      summary: Edit a message
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: messageId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMessageBody"
+      responses:
+        "200":
+          description: Updated message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+
+  /conversations/{id}/regenerate:
+    post:
+      operationId: regenerateResponse
+      tags: [messages]
+      summary: Regenerate last AI response
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: New AI response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+
+  # ── Models ──────────────────────────────────────────────────────
+  /models:
+    get:
+      operationId: listModels
+      tags: [models]
+      summary: List available AI models
+      responses:
+        "200":
+          description: Models
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelListResponse"
+
+  # ── Chat (streaming) ─────────────────────────────────────────────
+  /chat/stream:
+    post:
+      operationId: streamChat
+      tags: [chat]
+      summary: Stream a chat response (SSE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StreamChatBody"
+      responses:
+        "200":
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  # ── Folders ──────────────────────────────────────────────────────
+  /folders:
+    get:
+      operationId: listFolders
+      tags: [folders]
+      summary: List conversation folders
+      responses:
+        "200":
+          description: Folders
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FolderListResponse"
+    post:
+      operationId: createFolder
+      tags: [folders]
+      summary: Create a folder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateFolderBody"
+      responses:
+        "201":
+          description: Created folder
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Folder"
+
+  /folders/{id}:
+    patch:
+      operationId: updateFolder
+      tags: [folders]
+      summary: Update a folder
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateFolderBody"
+      responses:
+        "200":
+          description: Updated folder
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Folder"
+    delete:
+      operationId: deleteFolder
+      tags: [folders]
+      summary: Delete a folder
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted
+
+  # ── Settings ─────────────────────────────────────────────────────
+  /settings:
+    get:
+      operationId: getSettings
+      tags: [settings]
+      summary: Get user settings
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettings"
+    patch:
+      operationId: updateSettings
+      tags: [settings]
+      summary: Update user settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSettingsBody"
+      responses:
+        "200":
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettings"
+
+  # ── Stats / Wow endpoints ─────────────────────────────────────────
+  /stats/usage:
+    get:
+      operationId: getUsageStats
+      tags: [stats]
+      summary: Get token usage statistics
+      responses:
+        "200":
+          description: Usage stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageStats"
+
+  /stats/recent-activity:
+    get:
+      operationId: getRecentActivity
+      tags: [stats]
+      summary: Get recent conversation activity feed
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 10
+      responses:
+        "200":
+          description: Recent activity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecentActivityResponse"
+
+  /stats/model-usage:
+    get:
+      operationId: getModelUsage
+      tags: [stats]
+      summary: Get usage breakdown by model
+      responses:
+        "200":
+          description: Model usage breakdown
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelUsageResponse"
+
+  # ── File upload ───────────────────────────────────────────────────
+  /files/upload:
+    post:
+      operationId: uploadFile
+      tags: [files]
+      summary: Upload a file for use in chat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadFileBody"
+      responses:
+        "200":
+          description: Uploaded file info
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadedFile"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +452,518 @@ components:
       required:
         - status
 
+    Conversation:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        model:
+          type: string
+        folderId:
+          type: string
+          nullable: true
+        pinned:
+          type: boolean
+        archived:
+          type: boolean
+        systemPrompt:
+          type: string
+          nullable: true
+        messageCount:
+          type: integer
+        totalTokens:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lastMessageAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastMessagePreview:
+          type: string
+          nullable: true
+      required:
+        - id
+        - title
+        - model
+        - pinned
+        - archived
+        - messageCount
+        - totalTokens
+        - createdAt
+        - updatedAt
+
+    ConversationListResponse:
+      type: object
+      properties:
+        conversations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Conversation"
+        total:
+          type: integer
+      required:
+        - conversations
+        - total
+
+    CreateConversationBody:
+      type: object
+      properties:
+        title:
+          type: string
+        model:
+          type: string
+        folderId:
+          type: string
+        systemPrompt:
+          type: string
+      required:
+        - model
+
+    UpdateConversationBody:
+      type: object
+      properties:
+        title:
+          type: string
+        model:
+          type: string
+        folderId:
+          type: string
+          nullable: true
+        pinned:
+          type: boolean
+        archived:
+          type: boolean
+        systemPrompt:
+          type: string
+          nullable: true
+
+    Message:
+      type: object
+      properties:
+        id:
+          type: string
+        conversationId:
+          type: string
+        role:
+          type: string
+          enum: [user, assistant, system]
+        content:
+          type: string
+        model:
+          type: string
+          nullable: true
+        tokensUsed:
+          type: integer
+          nullable: true
+        attachments:
+          type: array
+          items:
+            $ref: "#/components/schemas/Attachment"
+        feedback:
+          type: string
+          enum: [positive, negative]
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - conversationId
+        - role
+        - content
+        - createdAt
+        - updatedAt
+
+    Attachment:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+        url:
+          type: string
+        size:
+          type: integer
+      required:
+        - id
+        - name
+        - type
+        - url
+        - size
+
+    MessageListResponse:
+      type: object
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/Message"
+      required:
+        - messages
+
+    MessagePair:
+      type: object
+      properties:
+        userMessage:
+          $ref: "#/components/schemas/Message"
+        assistantMessage:
+          $ref: "#/components/schemas/Message"
+      required:
+        - userMessage
+        - assistantMessage
+
+    CreateMessageBody:
+      type: object
+      properties:
+        content:
+          type: string
+        attachmentIds:
+          type: array
+          items:
+            type: string
+        stream:
+          type: boolean
+          default: false
+      required:
+        - content
+
+    UpdateMessageBody:
+      type: object
+      properties:
+        content:
+          type: string
+        feedback:
+          type: string
+          enum: [positive, negative]
+
+    StreamChatBody:
+      type: object
+      properties:
+        conversationId:
+          type: string
+        messages:
+          type: array
+          items:
+            type: object
+            properties:
+              role:
+                type: string
+              content:
+                type: string
+            required:
+              - role
+              - content
+        model:
+          type: string
+        systemPrompt:
+          type: string
+      required:
+        - messages
+        - model
+
+    AiModel:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        provider:
+          type: string
+        description:
+          type: string
+        contextWindow:
+          type: integer
+        supportsVision:
+          type: boolean
+        supportsStreaming:
+          type: boolean
+        isReasoning:
+          type: boolean
+        isFast:
+          type: boolean
+      required:
+        - id
+        - name
+        - provider
+        - description
+        - contextWindow
+        - supportsVision
+        - supportsStreaming
+        - isReasoning
+        - isFast
+
+    ModelListResponse:
+      type: object
+      properties:
+        models:
+          type: array
+          items:
+            $ref: "#/components/schemas/AiModel"
+      required:
+        - models
+
+    Folder:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        color:
+          type: string
+          nullable: true
+        conversationCount:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - name
+        - conversationCount
+        - createdAt
+
+    FolderListResponse:
+      type: object
+      properties:
+        folders:
+          type: array
+          items:
+            $ref: "#/components/schemas/Folder"
+      required:
+        - folders
+
+    CreateFolderBody:
+      type: object
+      properties:
+        name:
+          type: string
+        color:
+          type: string
+      required:
+        - name
+
+    UpdateFolderBody:
+      type: object
+      properties:
+        name:
+          type: string
+        color:
+          type: string
+
+    UserSettings:
+      type: object
+      properties:
+        id:
+          type: string
+        theme:
+          type: string
+          enum: [light, dark, system]
+        defaultModel:
+          type: string
+        fontSize:
+          type: string
+          enum: [small, medium, large]
+        streamingEnabled:
+          type: boolean
+        soundEnabled:
+          type: boolean
+        systemPrompt:
+          type: string
+          nullable: true
+        showTokenCount:
+          type: boolean
+        showFollowUpSuggestions:
+          type: boolean
+        sendOnEnter:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - theme
+        - defaultModel
+        - fontSize
+        - streamingEnabled
+        - soundEnabled
+        - showTokenCount
+        - showFollowUpSuggestions
+        - sendOnEnter
+        - createdAt
+        - updatedAt
+
+    UpdateSettingsBody:
+      type: object
+      properties:
+        theme:
+          type: string
+          enum: [light, dark, system]
+        defaultModel:
+          type: string
+        fontSize:
+          type: string
+          enum: [small, medium, large]
+        streamingEnabled:
+          type: boolean
+        soundEnabled:
+          type: boolean
+        systemPrompt:
+          type: string
+          nullable: true
+        showTokenCount:
+          type: boolean
+        showFollowUpSuggestions:
+          type: boolean
+        sendOnEnter:
+          type: boolean
+
+    UsageStats:
+      type: object
+      properties:
+        totalConversations:
+          type: integer
+        totalMessages:
+          type: integer
+        totalTokensUsed:
+          type: integer
+        tokensThisMonth:
+          type: integer
+        conversationsThisWeek:
+          type: integer
+        avgMessagesPerConversation:
+          type: number
+        mostUsedModel:
+          type: string
+      required:
+        - totalConversations
+        - totalMessages
+        - totalTokensUsed
+        - tokensThisMonth
+        - conversationsThisWeek
+        - avgMessagesPerConversation
+        - mostUsedModel
+
+    RecentActivity:
+      type: object
+      properties:
+        conversationId:
+          type: string
+        title:
+          type: string
+        lastMessagePreview:
+          type: string
+        model:
+          type: string
+        messageCount:
+          type: integer
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - conversationId
+        - title
+        - lastMessagePreview
+        - model
+        - messageCount
+        - updatedAt
+
+    RecentActivityResponse:
+      type: object
+      properties:
+        activities:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecentActivity"
+      required:
+        - activities
+
+    ModelUsageItem:
+      type: object
+      properties:
+        modelId:
+          type: string
+        modelName:
+          type: string
+        provider:
+          type: string
+        messageCount:
+          type: integer
+        tokenCount:
+          type: integer
+        percentage:
+          type: number
+      required:
+        - modelId
+        - modelName
+        - provider
+        - messageCount
+        - tokenCount
+        - percentage
+
+    ModelUsageResponse:
+      type: object
+      properties:
+        models:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelUsageItem"
+      required:
+        - models
+
+    UploadFileBody:
+      type: object
+      properties:
+        name:
+          type: string
+        mimeType:
+          type: string
+        size:
+          type: integer
+        dataUrl:
+          type: string
+      required:
+        - name
+        - mimeType
+        - size
+        - dataUrl
+
+    UploadedFile:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+        size:
+          type: integer
+        url:
+          type: string
+        extractedText:
+          type: string
+          nullable: true
+      required:
+        - id
+        - name
+        - type
+        - size
+        - url
