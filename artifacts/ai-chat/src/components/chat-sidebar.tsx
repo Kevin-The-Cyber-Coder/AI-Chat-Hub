@@ -70,7 +70,7 @@ export function ChatSidebar() {
 
   const handleNewChat = useCallback(async () => {
     try {
-      const conv = await createConv.mutateAsync({ body: { model: "gpt-5.4" } });
+      const conv = await createConv.mutateAsync({ data: { model: "gpt-5.4" } });
       queryClient.invalidateQueries({ queryKey: getListConversationsQueryKey() });
       setLocation(`/chat/${conv.id}`);
     } catch {
