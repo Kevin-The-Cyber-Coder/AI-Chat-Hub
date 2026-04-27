@@ -1,8 +1,10 @@
 import { Router } from "express";
-import { eq, asc } from "drizzle-orm";
+import { eq, asc, and } from "drizzle-orm";
 import { db, conversations, messages } from "@workspace/db";
 import { CreateMessageBody, UpdateMessageBody } from "@workspace/api-zod";
 import { openai } from "@workspace/integrations-openai-ai-server";
+import { generateImageBuffer } from "@workspace/integrations-openai-ai-server/image";
+import { requireAuth, getUserId } from "../middlewares/requireAuth";
 
 const router = Router();
 
@@ -32,7 +34,7 @@ async function autoGenerateTitle(convId: number, userMessage: string, aiResponse
   }
 }
 
-router.get("/conversations/:id/messages", async (req, res) => {
+router.get("/conversations/:id/messages", requireAuth, async (req, res) => {
   try {
     const convId = parseInt(req.params.id);
     if (isNaN(convId)) return res.status(400).json({ error: "Invalid ID" });
@@ -53,7 +55,7 @@ router.get("/conversations/:id/messages", async (req, res) => {
   }
 });
 
-router.post("/conversations/:id/messages", async (req, res) => {
+router.post("/conversations/:id/messages", requireAuth, async (req, res) => {
   try {
     const convId = parseInt(req.params.id);
     if (isNaN(convId)) return res.status(400).json({ error: "Invalid ID" });
@@ -100,6 +102,39 @@ router.post("/conversations/:id/messages", async (req, res) => {
     }
 
     const isFirstMessage = conv.messageCount === 0;
+
+    // Handle /imagine image generation
+    if (content.trim().startsWith("/imagine ")) {
+      const prompt = content.trim().slice("/imagine ".length).trim();
+      try {
+        const imgBuffer = await generateImageBuffer(prompt, "1024x1024");
+        const base64 = imgBuffer.toString("base64");
+        const imageDataUrl = `data:image/png;base64,${base64}`;
+
+        const [aiMsg] = await db.insert(messages).values({
+          conversationId: convId,
+          role: "assistant",
+          content: imageDataUrl,
+          attachments: [{ type: "image", prompt }],
+        }).returning();
+
+        await db.update(conversations).set({
+          messageCount: (conv.messageCount || 0) + 1,
+          updatedAt: new Date(),
+          ...(isFirstMessage ? { title: `Image: ${prompt.slice(0, 40)}` } : {}),
+        }).where(eq(conversations.id, convId));
+
+        return res.json({
+          userMessage: userMsg,
+          assistantMessage: aiMsg,
+          type: "image",
+          imageDataUrl,
+          prompt,
+        });
+      } catch (imgErr: any) {
+        return res.status(500).json({ error: "Image generation failed: " + (imgErr?.message || "Unknown error") });
+      }
+    }
 
     if (doStream) {
       res.setHeader("Content-Type", "text/event-stream");
@@ -209,7 +244,7 @@ router.post("/conversations/:id/messages", async (req, res) => {
   }
 });
 
-router.patch("/conversations/:id/messages/:messageId", async (req, res) => {
+router.patch("/conversations/:id/messages/:messageId", requireAuth, async (req, res) => {
   try {
     const messageId = parseInt(req.params.messageId);
     if (isNaN(messageId)) return res.status(400).json({ error: "Invalid ID" });
@@ -237,7 +272,7 @@ router.patch("/conversations/:id/messages/:messageId", async (req, res) => {
   }
 });
 
-router.post("/conversations/:id/regenerate", async (req, res) => {
+router.post("/conversations/:id/regenerate", requireAuth, async (req, res) => {
   try {
     const convId = parseInt(req.params.id);
     if (isNaN(convId)) return res.status(400).json({ error: "Invalid ID" });

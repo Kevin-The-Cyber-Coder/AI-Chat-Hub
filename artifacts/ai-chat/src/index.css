@@ -1,6 +1,13 @@
+@layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
+
+/* Clerk placeholder fix on dark backgrounds */
+.cl-formFieldInput::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
 
 @custom-variant dark (&:is(.dark *));
 

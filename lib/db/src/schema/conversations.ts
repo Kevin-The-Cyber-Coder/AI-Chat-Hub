@@ -6,6 +6,7 @@ import { folders } from "./folders";
 
 export const conversations = pgTable("conversations", {
   id: serial("id").primaryKey(),
+  userId: text("user_id"),
   title: text("title").notNull().default("New Conversation"),
   model: text("model").notNull().default("gpt-5.4"),
   folderId: integer("folder_id").references(() => folders.id, { onDelete: "set null" }),

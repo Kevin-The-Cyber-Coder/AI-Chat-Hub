@@ -44,6 +44,8 @@ import {
   User,
   Bot,
   Paperclip,
+  Sparkles,
+  Download,
 } from "lucide-react";
 
 interface Message {
@@ -142,6 +144,8 @@ export default function Chat() {
     setIsStreaming(true);
     setStreamingContent("");
 
+    const isImageGen = content.startsWith("/imagine ");
+
     const optimisticUser: Message = {
       id: Date.now(),
       role: "user",
@@ -154,12 +158,23 @@ export default function Chat() {
       const response = await fetch(`/api/conversations/${id}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content, stream: true }),
+        body: JSON.stringify({ content, stream: !isImageGen }),
       });
 
       if (!response.ok) {
         const errJson = await response.json().catch(() => ({}));
         throw new Error(errJson?.error || `HTTP ${response.status}`);
+      }
+
+      if (isImageGen) {
+        // Non-streaming JSON response for image generation
+        const data = await response.json();
+        setOptimisticMessages([]);
+        setStreamingContent("");
+        queryClient.invalidateQueries({ queryKey: getListMessagesQueryKey(id) });
+        queryClient.invalidateQueries({ queryKey: getListConversationsQueryKey() });
+        queryClient.invalidateQueries({ queryKey: getGetConversationQueryKey(id) });
+        return;
       }
 
       if (!response.body) throw new Error("No response body");
@@ -193,7 +208,6 @@ export default function Chat() {
                 queryClient.invalidateQueries({ queryKey: getListMessagesQueryKey(id) });
                 queryClient.invalidateQueries({ queryKey: getListConversationsQueryKey() });
                 queryClient.invalidateQueries({ queryKey: getGetConversationQueryKey(id) });
-                // Re-fetch after a delay to get auto-generated title
                 setTimeout(() => {
                   queryClient.invalidateQueries({ queryKey: getGetConversationQueryKey(id) });
                   queryClient.invalidateQueries({ queryKey: getListConversationsQueryKey() });
@@ -205,7 +219,6 @@ export default function Chat() {
       }
 
       if (!gotDone) {
-        // Stream ended without done event — still refresh
         setOptimisticMessages([]);
         setStreamingContent("");
         queryClient.invalidateQueries({ queryKey: getListMessagesQueryKey(id) });
@@ -385,9 +398,26 @@ export default function Chat() {
                       "rounded-2xl px-3.5 py-2.5 text-sm",
                       msg.role === "user"
                         ? "bg-primary text-primary-foreground rounded-br-sm"
-                        : "bg-muted text-foreground rounded-bl-sm"
+                        : "bg-muted text-foreground rounded-bl-sm",
+                      msg.role === "assistant" && msg.content.startsWith("data:image/") && "p-1.5"
                     )}>
-                      {msg.role === "assistant" ? (
+                      {msg.role === "assistant" && msg.content.startsWith("data:image/") ? (
+                        <div className="relative">
+                          <img
+                            src={msg.content}
+                            alt="Generated image"
+                            className="rounded-xl max-w-[320px] w-full object-cover"
+                          />
+                          <a
+                            href={msg.content}
+                            download="generated-image.png"
+                            className="absolute top-2 right-2 p-1.5 bg-black/50 hover:bg-black/70 rounded-lg text-white transition-colors"
+                            title="Download image"
+                          >
+                            <Download size={13} />
+                          </a>
+                        </div>
+                      ) : msg.role === "assistant" ? (
                         <div className="prose prose-sm dark:prose-invert max-w-none prose-p:my-1 prose-pre:my-2 prose-pre:bg-background/50 prose-code:text-primary prose-code:bg-primary/10 prose-code:px-1 prose-code:rounded">
                           <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
                         </div>
@@ -474,12 +504,31 @@ export default function Chat() {
               <button className="text-muted-foreground hover:text-foreground p-1 flex-shrink-0 mb-0.5" title="Attach file">
                 <Paperclip size={16} />
               </button>
+              <button
+                className={cn(
+                  "p-1 flex-shrink-0 mb-0.5 rounded transition-colors",
+                  input.startsWith("/imagine ")
+                    ? "text-primary bg-primary/10"
+                    : "text-muted-foreground hover:text-primary hover:bg-primary/10"
+                )}
+                title="Generate image (prepends /imagine)"
+                onClick={() => {
+                  if (input.startsWith("/imagine ")) {
+                    setInput(input.slice("/imagine ".length));
+                  } else {
+                    setInput("/imagine " + input);
+                  }
+                  textareaRef.current?.focus();
+                }}
+              >
+                <Sparkles size={16} />
+              </button>
               <Textarea
                 ref={textareaRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Send a message..."
+                placeholder={input.startsWith("/imagine ") ? "Describe an image to generate..." : "Send a message... (or use /imagine for images)"}
                 className="flex-1 bg-transparent border-none shadow-none focus-visible:ring-0 resize-none min-h-[36px] max-h-[200px] text-sm p-0 placeholder:text-muted-foreground"
                 rows={1}
                 data-testid="input-message"

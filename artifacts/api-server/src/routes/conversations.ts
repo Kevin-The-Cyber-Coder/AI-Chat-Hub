@@ -1,33 +1,32 @@
 import { Router } from "express";
-import { eq, desc, ilike, and, isNull } from "drizzle-orm";
+import { eq, desc, ilike, and } from "drizzle-orm";
 import { db, conversations, messages, folders } from "@workspace/db";
 import {
   CreateConversationBody,
   UpdateConversationBody,
 } from "@workspace/api-zod";
-import { z } from "zod/v4";
+import { requireAuth, getUserId } from "../middlewares/requireAuth";
 
 const router = Router();
 
-router.get("/conversations", async (req, res) => {
+router.get("/conversations", requireAuth, async (req, res) => {
   try {
+    const userId = getUserId(req)!;
     const search = req.query.search as string | undefined;
     const folderId = req.query.folderId as string | undefined;
     const pinned = req.query.pinned as string | undefined;
     const limit = Number(req.query.limit) || 50;
     const offset = Number(req.query.offset) || 0;
 
-    const conditions = [];
+    const conditions: ReturnType<typeof eq>[] = [eq(conversations.userId, userId), eq(conversations.archived, false)];
     if (search) conditions.push(ilike(conversations.title, `%${search}%`));
     if (folderId) conditions.push(eq(conversations.folderId, parseInt(folderId)));
     if (pinned === "true") conditions.push(eq(conversations.pinned, true));
-    // By default only return non-archived conversations unless explicitly requested
-    if (!req.query.includeArchived) conditions.push(eq(conversations.archived, false));
 
     const allConversations = await db
       .select()
       .from(conversations)
-      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .where(and(...conditions))
       .orderBy(desc(conversations.updatedAt))
       .limit(limit)
       .offset(offset);
@@ -39,17 +38,19 @@ router.get("/conversations", async (req, res) => {
   }
 });
 
-router.post("/conversations", async (req, res) => {
+router.post("/conversations", requireAuth, async (req, res) => {
   try {
+    const userId = getUserId(req)!;
     const parsed = CreateConversationBody.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: "Invalid input" });
+      return res.status(400).json({ error: "Invalid input", details: parsed.error.issues });
     }
     const { title, model, folderId, systemPrompt } = parsed.data;
 
     const [conv] = await db
       .insert(conversations)
       .values({
+        userId,
         title: title || "New Conversation",
         model: model || "gpt-5.4",
         folderId: folderId ? parseInt(folderId) : null,
@@ -57,7 +58,6 @@ router.post("/conversations", async (req, res) => {
       })
       .returning();
 
-    // Update folder conversation count if needed
     if (folderId) {
       const [folder] = await db.select().from(folders).where(eq(folders.id, parseInt(folderId)));
       if (folder) {
@@ -72,10 +72,11 @@ router.post("/conversations", async (req, res) => {
   }
 });
 
-router.get("/conversations/:id", async (req, res) => {
+router.get("/conversations/:id", requireAuth, async (req, res) => {
   try {
+    const userId = getUserId(req)!;
     const id = parseInt(req.params.id);
-    const [conv] = await db.select().from(conversations).where(eq(conversations.id, id));
+    const [conv] = await db.select().from(conversations).where(and(eq(conversations.id, id), eq(conversations.userId, userId)));
     if (!conv) return res.status(404).json({ error: "Not found" });
     res.json(conv);
   } catch (err) {
@@ -84,8 +85,9 @@ router.get("/conversations/:id", async (req, res) => {
   }
 });
 
-router.patch("/conversations/:id", async (req, res) => {
+router.patch("/conversations/:id", requireAuth, async (req, res) => {
   try {
+    const userId = getUserId(req)!;
     const id = parseInt(req.params.id);
     const parsed = UpdateConversationBody.safeParse(req.body);
     if (!parsed.success) {
@@ -103,7 +105,7 @@ router.patch("/conversations/:id", async (req, res) => {
     const [updated] = await db
       .update(conversations)
       .set(updates)
-      .where(eq(conversations.id, id))
+      .where(and(eq(conversations.id, id), eq(conversations.userId, userId)))
       .returning();
 
     if (!updated) return res.status(404).json({ error: "Not found" });
@@ -114,15 +116,15 @@ router.patch("/conversations/:id", async (req, res) => {
   }
 });
 
-router.delete("/conversations/:id", async (req, res) => {
+router.delete("/conversations/:id", requireAuth, async (req, res) => {
   try {
+    const userId = getUserId(req)!;
     const id = parseInt(req.params.id);
-    const [conv] = await db.select().from(conversations).where(eq(conversations.id, id));
+    const [conv] = await db.select().from(conversations).where(and(eq(conversations.id, id), eq(conversations.userId, userId)));
     if (!conv) return res.status(404).json({ error: "Not found" });
 
     await db.delete(conversations).where(eq(conversations.id, id));
-    
-    // Update folder count
+
     if (conv.folderId) {
       const [folder] = await db.select().from(folders).where(eq(folders.id, conv.folderId));
       if (folder && folder.conversationCount > 0) {

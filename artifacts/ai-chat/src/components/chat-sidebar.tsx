@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { UserButton } from "@clerk/react";
 import {
   useListConversations,
   useCreateConversation,
@@ -227,7 +228,7 @@ export function ChatSidebar() {
       </ScrollArea>
 
       {/* Footer */}
-      <div className="px-3 py-2 border-t border-sidebar-border">
+      <div className="px-3 py-2 border-t border-sidebar-border space-y-1">
         <Button
           variant="ghost"
           className="w-full justify-start gap-2 text-sidebar-foreground hover:bg-sidebar-accent text-sm h-8"
@@ -237,6 +238,18 @@ export function ChatSidebar() {
           <Settings size={15} />
           Settings
         </Button>
+        <div className="flex items-center gap-2 px-2 py-1">
+          <UserButton
+            appearance={{
+              elements: {
+                avatarBox: "w-6 h-6",
+                userButtonPopoverCard: "bg-slate-900 border border-slate-700",
+                userButtonPopoverText: "text-white",
+              },
+            }}
+          />
+          <span className="text-xs text-muted-foreground">My Account</span>
+        </div>
       </div>
     </motion.div>
   );

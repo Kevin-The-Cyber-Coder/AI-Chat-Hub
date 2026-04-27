@@ -8,6 +8,7 @@ import settingsRouter from "./settings";
 import statsRouter from "./stats";
 import filesRouter from "./files";
 import chatRouter from "./chat";
+import generateRouter from "./generate";
 
 const router: IRouter = Router();
 
@@ -20,5 +21,6 @@ router.use(settingsRouter);
 router.use(statsRouter);
 router.use(filesRouter);
 router.use(chatRouter);
+router.use(generateRouter);
 
 export default router;
